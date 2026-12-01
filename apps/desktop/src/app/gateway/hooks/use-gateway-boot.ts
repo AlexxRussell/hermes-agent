@@ -1434,16 +1434,29 @@ export function useGatewayBoot({
       }
 
       if (gatewayOpen()) {
+        const probedProfile = normalizeProfileKey($activeGatewayProfile.get())
+        const probedActivationEpoch = gatewayActivationEpoch()
         const outcome = await wakeRecovery.probeLiveness()
 
-        if (outcome.status !== 'dead') {
+        if (outcome.status === 'alive' || outcome.status === 'deferred') {
           return
         }
 
-        if (wakeRecovery.consumeForceClose(outcome.token)) {
+        // A stale verdict whose socket was replaced, whose route moved or whose window now
+        // shows another profile is left to that recovery and the close handler's backoff. One
+        // whose socket went down under the probe while this route is still shown needs the
+        // connection back whatever closed it: re-dial below, as for a dead socket a wake
+        // already closed.
+        const staleElsewhere =
+          outcome.status === 'stale' &&
+          (!isActivePrimary() ||
+            gatewayActivationEpoch() !== probedActivationEpoch ||
+            normalizeProfileKey($activeGatewayProfile.get()) !== probedProfile)
+
+        if (outcome.status === 'dead' && wakeRecovery.consumeForceClose(outcome.token)) {
           ownCloseReason = 'manual'
           gateway.close()
-        } else if (!wakeRecovery.isRouteCurrent(outcome.token) || gatewayOpen()) {
+        } else if (!wakeRecovery.isRouteCurrent(outcome.token) || gatewayOpen() || staleElsewhere) {
           return
         }
       }

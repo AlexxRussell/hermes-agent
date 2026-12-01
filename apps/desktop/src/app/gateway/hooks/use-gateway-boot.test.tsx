@@ -2639,6 +2639,114 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     expect($gatewayState.get()).toBe('open')
   })
 
+  it('explicit reconnect: a socket that drops while it is being probed is re-dialed by the follow-through', async () => {
+    const desktop = fakeDesktop()
+
+    ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
+
+    render(<Harness />)
+    await flushAsync()
+    expect($gatewayState.get()).toBe('open')
+    const probed = FakeWebSocket.instances.at(-1)!
+
+    FakeWebSocket.pingMode = 'silent'
+
+    let settled = false
+    let recovery!: Promise<void>
+    act(() => {
+      recovery = reconnectGateway({ source: 'restart-followthrough' }).then(() => {
+        settled = true
+      })
+    })
+    await flushAsync()
+
+    // The socket goes down under the unanswered probe, and the re-dial is held at its first step.
+    const revalidated = deferred<{ ok: boolean; rebuilt: boolean }>()
+    desktop.revalidateConnection.mockReturnValue(revalidated.promise)
+    FakeWebSocket.pingMode = 'pong'
+    act(() => probed.drop())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    // The follow-through owns that re-dial: it has started with no backoff wait, and the
+    // recovery does not resolve before it finishes.
+    expect(desktop.revalidateConnection).toHaveBeenCalled()
+    expect(settled).toBe(false)
+
+    await act(async () => {
+      revalidated.resolve({ ok: true, rebuilt: false })
+      await vi.advanceTimersByTimeAsync(0)
+      await recovery
+    })
+
+    expect(FakeWebSocket.instances.at(-1)).not.toBe(probed)
+    expect($gatewayState.get()).toBe('open')
+  })
+
+  it('explicit reconnect: a socket that drops under the probe after the window moved to another profile is left to the backoff', async () => {
+    // A whole-millisecond first backoff, so a zero advance never runs it.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(1)
+    const lookup = deferred<typeof coderConn>()
+
+    const desktop = {
+      ...fakeDesktop(),
+      getConnectionFor: vi.fn(() => lookup.promise),
+      getGatewayWsUrlFor: vi.fn(async () => coderConn.wsUrl)
+    }
+
+    ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
+
+    render(<Harness />)
+    await flushAsync()
+    expect($gatewayState.get()).toBe('open')
+    const primary = FakeWebSocket.instances[0]
+
+    const tile = {
+      ownerRoute: {
+        connectionId: 'primary-vps',
+        mode: 'remote' as const,
+        profile: 'default',
+        targetProfile: 'default'
+      },
+      runtimeId: 'runtime-default',
+      storedSessionId: 'chat-default',
+      workspaceMode: 'bots' as const,
+      workspaceOwnerKey: 'primary-vps::default'
+    }
+
+    FakeWebSocket.pingMode = 'silent'
+    const dialsBefore = desktop.revalidateConnection.mock.calls.length
+    let socketsBeforeDrop = 0
+
+    await act(async () => {
+      // The switch to the other profile has begun, its connection lookup still pending, when
+      // the follow-through probes the primary. It completes while that probe is unanswered.
+      const switching = ensureGatewayForAgent('coder-remote', 'coder')
+      await vi.advanceTimersByTimeAsync(0)
+      const recovery = reconnectGateway({ source: 'restart-followthrough' })
+      await vi.advanceTimersByTimeAsync(0)
+      lookup.resolve(coderConn)
+      await vi.advanceTimersByTimeAsync(0)
+      await switching
+      $sessionTiles.set([tile])
+      FakeWebSocket.pingMode = 'pong'
+      socketsBeforeDrop = FakeWebSocket.instances.length
+      primary.drop()
+      await vi.advanceTimersByTimeAsync(0)
+      await recovery
+    })
+
+    // Not re-dialed on behalf of the profile now shown: the primary's own backoff does it,
+    // and that reconnect rebinds the tile the dead runtime belonged to.
+    expect(desktop.revalidateConnection.mock.calls.length).toBe(dialsBefore)
+    await advanceBackoff()
+    expect(FakeWebSocket.instances).toHaveLength(socketsBeforeDrop + 1)
+    expect(FakeWebSocket.instances.at(-1)).toMatchObject({ readyState: FakeWebSocket.OPEN, url: primaryConn.wsUrl })
+    expect($sessionTiles.get()[0]).not.toHaveProperty('runtimeId')
+    random.mockRestore()
+  })
+
   it('explicit reconnect: a dead idle socket is still force-closed and rebuilt', async () => {
     render(<Harness />)
     await flushAsync()
