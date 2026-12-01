@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import stat
 from contextlib import contextmanager
 
@@ -71,13 +72,17 @@ def _cached_sudo_with_typed_password(tmp_path, monkeypatch):
     tt.set_sudo_password_callback(lambda: TYPED)
     # Typed at an earlier prompt of this session: cached, so no prompt and no NOPASSWD probe now.
     tts._set_cached_sudo_password(TYPED)
+    # Commands name the stub by path. Their PATH comes from a login-shell snapshot, and on macOS
+    # /etc/profile runs path_helper, which puts /usr/bin ahead of this directory again: a bare
+    # `sudo` there is the host's real one, and it would be handed the password.
+    return shlex.quote(str(sudo))
 
 
 @pytest.mark.platforms("posix")
 def test_typed_password_left_on_stdin_is_masked_in_the_tool_result(tmp_path, monkeypatch):
-    _cached_sudo_with_typed_password(tmp_path, monkeypatch)
+    sudo = _cached_sudo_with_typed_password(tmp_path, monkeypatch)
 
-    result = _redact_secret_source_content(tt.terminal_tool("sudo true; cat", timeout=30))
+    result = _redact_secret_source_content(tt.terminal_tool(f"{sudo} true; cat", timeout=30))
 
     output = json.loads(result)["output"]
     assert TYPED not in result
@@ -86,13 +91,13 @@ def test_typed_password_left_on_stdin_is_masked_in_the_tool_result(tmp_path, mon
 
 @pytest.mark.platforms("posix")
 def test_no_fragment_of_the_leftover_password_survives_the_output_cap(tmp_path, monkeypatch):
-    _cached_sudo_with_typed_password(tmp_path, monkeypatch)
+    sudo = _cached_sudo_with_typed_password(tmp_path, monkeypatch)
     monkeypatch.setattr("tools.results.get_max_bytes", lambda: 2000)
     # The leftover line printed back-to-back past the cap: the head and tail cuts land inside a copy.
     # Three paddings 7 apart put at least one head cut 4+ characters into a copy.
     fragments = {TYPED[i:i + 4] for i in range(len(TYPED) - 3)}
     for pad in (0, 7, 14):
-        command = f"sudo true; read -r pw; printf '%{pad}s' ''; for i in $(seq 300); do printf %s \"$pw\"; done"
+        command = f"{sudo} true; read -r pw; printf '%{pad}s' ''; for i in $(seq 300); do printf %s \"$pw\"; done"
         output = json.loads(_redact_secret_source_content(tt.terminal_tool(command, timeout=30)))["output"]
         assert "truncated" in output.lower() or "omitted" in output.lower()
         assert not [frag for frag in fragments if frag in output], (pad, output)
@@ -100,7 +105,7 @@ def test_no_fragment_of_the_leftover_password_survives_the_output_cap(tmp_path, 
 
 @pytest.mark.platforms("posix")
 def test_a_password_inside_the_new_directory_name_does_not_lose_the_session_cwd(tmp_path, monkeypatch):
-    _cached_sudo_with_typed_password(tmp_path, monkeypatch)
+    sudo = _cached_sudo_with_typed_password(tmp_path, monkeypatch)
     tts._set_cached_sudo_password("sudo")
     project = tmp_path / "sudo-project"
     monkeypatch.setattr("tools.results.get_max_bytes", lambda: 2000)
@@ -108,7 +113,8 @@ def test_a_password_inside_the_new_directory_name_does_not_lose_the_session_cwd(
     deep.mkdir(parents=True)
 
     for target, noise in ((project, ""), (deep, "head -c 3000 /dev/zero | tr '\\0' x; ")):
-        result = json.loads(tt.terminal_tool(f"{noise}cd {target} && sudo true", timeout=30))
+        command = f"{noise}cd {shlex.quote(str(target))} && {sudo} true"
+        result = json.loads(tt.terminal_tool(command, timeout=30))
 
         assert result["cwd"] == str(target.resolve()), result
         assert "HERMES_" not in result["output"]
@@ -119,10 +125,11 @@ def test_a_rejected_password_that_is_a_word_of_sudos_message_is_dropped_from_the
     _cached_sudo_with_typed_password(tmp_path, monkeypatch)
     tts._set_cached_sudo_password("sudo")
     # A sudo that rejects the password, as a shell function: a login profile that puts the host's
-    # sudo ahead of the test's PATH (macOS path_helper) cannot swap it out.
+    # sudo ahead of the test's PATH (macOS path_helper) cannot swap it out. Quoted where it is
+    # called, so a `sudo` alias from that profile cannot either.
     rejecting = 'function sudo { echo "sudo: 3 incorrect password attempts" >&2; return 1; }; '
 
-    result = json.loads(tt.terminal_tool(rejecting + "sudo true", timeout=30))
+    result = json.loads(tt.terminal_tool(rejecting + "'sudo' true", timeout=30))
 
     assert result.get("sudo_cache_cleared") is True, result
     assert tts._get_cached_sudo_password() == ""
@@ -145,12 +152,12 @@ def test_piped_password_is_masked_for_its_profile_only_and_survives_a_source_rep
 @pytest.mark.platforms("posix")
 @pytest.mark.parametrize("typed", ["hunter2", "t00r!"])
 def test_short_typed_password_is_masked_without_lowering_the_source_value_floor(tmp_path, monkeypatch, typed):
-    _cached_sudo_with_typed_password(tmp_path, monkeypatch)
+    sudo = _cached_sudo_with_typed_password(tmp_path, monkeypatch)
     tt.set_sudo_password_callback(lambda: typed)
     tts._set_cached_sudo_password(typed)
     publish_secret_source_values(get_hermes_home(), {"API_TOKEN": "abc1234"})  # vault-style, 7 chars
 
-    result = tt.terminal_tool("sudo true; cat; echo abc1234", timeout=30)
+    result = tt.terminal_tool(f"{sudo} true; cat; echo abc1234", timeout=30)
     output = json.loads(_redact_secret_source_content(result))["output"]
 
     assert typed not in output
