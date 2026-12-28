@@ -8,6 +8,7 @@ from agent.auxiliary_error_policy import stream_negotiation_reraises
 from agent.context_compressor import ContextCompressor
 from agent.error_classifier import classify_api_error
 from agent.model_metadata import estimate_messages_tokens_rough
+from tests.fakes.fake_llm_provider import Error, Text
 
 _ZH = "这是一个很长的中文对话内容用来测试压缩"
 
@@ -69,3 +70,19 @@ def test_request_refused_as_too_long_is_resent_once_smaller():
     assert c._generate_summary(_turns(_ZH)) is None
     assert len(sent) == 2  # one smaller retry, then the usual failure path
     assert stream_negotiation_reraises(classify_api_error(_TooLong("Your input exceeds the context window of this model.")))
+
+
+def test_request_refused_by_the_long_context_tier_is_resent_once_smaller(fake_llm):
+    """A Claude subscription answers a request over 200K tokens with this 429, not with "too long"."""
+    sent = []
+
+    def provider(request):
+        sent.append(int(estimate_messages_tokens_rough(request["body"]["messages"]) * 1.5))  # counts more than expected
+        if sent[-1] > 200_000:
+            return Error(429, "Extra usage is required for long context requests.")
+        return Text("## Goal\nkept")
+
+    fake_llm.set_aux_responder(provider)
+    c = ContextCompressor(model="fake-model", config_context_length=200_000, quiet_mode=True)
+    assert "kept" in (c._generate_summary(_turns(_ZH)) or "summary lost")
+    assert len(sent) == 2 and sent[1] <= 200_000 < sent[0]

@@ -70,7 +70,7 @@ from agent.compaction.stubs import (
 from agent.compaction._scaffolding import is_user_role_scaffolding
 from agent.compaction.policy import stated_window
 from agent.compaction.summary_input import FIT_MARGIN, OVERFLOW_RETRY_RATIO, TYPED_TURNS_POINTER, typed_summary_messages
-from agent.error_classifier import ClassifiedError, FailoverReason, classify_api_error
+from agent.error_classifier import CONTEXT_PRESSURE_REASONS, ClassifiedError, FailoverReason, classify_api_error
 from agent.message_metadata import data_use_requirement, typed_ask_text
 from agent.model_metadata import CHARS_PER_TOKEN, estimate_messages_tokens_rough
 from agent.redact import redact_sensitive_text
@@ -1516,7 +1516,7 @@ Write only the summary body. Do not include any preamble or prefix."""
             # Retry immediately on the main model.
             return self._generate_summary(turns_to_summarize, focus_topic=focus_topic, memory_context=memory_context)
 
-        if (verdict.reason in (FailoverReason.context_overflow, FailoverReason.payload_too_large) and not retried
+        if (verdict.reason in CONTEXT_PRESSURE_REASONS and not retried
                 and accepts_keyword_argument(self._generate_summary, "max_input_chars")):  # an older override may not
             # The window Hermes knows was wrong or the estimate fell short: resend once, sized by the limit the
             # provider states, with at most half the transcript limit. Instructions stay, so the request may be over half.
