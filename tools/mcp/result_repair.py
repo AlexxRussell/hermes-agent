@@ -10,6 +10,7 @@ untouched, a bad one keeps its text, and one without text becomes a short notice
 still tells the model what happened. A result whose ``content`` is not a list is left for the SDK to report.
 """
 
+import json
 import logging
 from functools import partial
 from typing import Any, Callable, Optional
@@ -64,7 +65,10 @@ def _repair_block(block: Any, is_valid: Callable[[Any], bool]) -> list:
     resource = block.get("resource")
     body = resource if isinstance(resource, dict) else block
     text = body.get("text")
-    kept = [_text(text)] if isinstance(text, str) and text.strip() else []
+    if text is not None and not isinstance(text, str):
+        # The server did not serialize its answer, e.g. {"type": "text", "text": {"temp": 21}}: show the value.
+        text = json.dumps(text, ensure_ascii=False)
+    kept = [_text(text)] if text and text.strip() else []
     if block.get("type") not in _CONTENT_TYPES:
         # A wrapper MCP does not have, e.g. {"type": "tool_result", "content": [...]}: serve its children too.
         inner = block.get("content")

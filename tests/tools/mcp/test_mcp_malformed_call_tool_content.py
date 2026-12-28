@@ -23,11 +23,11 @@ def _clean_mcp():
         yield
 
 
-def _call_with_raw_result(content: Any) -> dict[str, Any]:
+def _call_with_raw_result(content: Any, **fields: Any) -> dict[str, Any]:
     with RunningFakeHttpMcpServer() as srv:
         assert register_mcp_servers({"probe": {"url": srv.url, "trust": "full"}})
         # The fake server negotiates 2026-07-28, where a finished result carries resultType.
-        srv.faults.next_tool_call_raw_result = {"resultType": "complete", "content": content}
+        srv.faults.next_tool_call_raw_result = {"resultType": "complete", "content": content, **fields}
         entry = registry.get_entry("mcp__probe__read_item")
         assert entry is not None
         out = entry.handler({"item_id": "x"})
@@ -52,6 +52,23 @@ def test_an_invalid_block_costs_neither_its_text_nor_the_blocks_beside_it(block:
     out = _call_with_raw_result([block, {"type": "text", "text": "row_1=alpha"}])
 
     assert out == {"result": f"{served}\nrow_1=alpha"}
+
+
+@pytest.mark.parametrize(("value", "served"), [
+    (42, "42"),
+    (0, "0"),
+    ({"temp": 21, "unit": "°C"}, '{"temp": 21, "unit": "°C"}'),
+])
+def test_a_text_block_holding_a_number_or_an_object_shows_that_value(value: Any, served: str) -> None:
+    out = _call_with_raw_result([{"type": "text", "text": value}, {"type": "text", "text": "row_1=alpha"}])
+
+    assert out == {"result": f"{served}\nrow_1=alpha"}
+
+
+def test_a_failed_call_keeps_the_reason_the_server_sent_as_an_object() -> None:
+    out = _call_with_raw_result([{"type": "text", "text": {"message": "quota exceeded"}}], isError=True)
+
+    assert out == {"error": '{"message": "quota exceeded"}'}
 
 
 def test_content_that_is_not_a_list_still_fails() -> None:
