@@ -4138,8 +4138,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
 
     async def _extract_response_content(self, response: str, event: MessageEvent, session_key: str,
                                         *, is_ephemeral_response: bool, cleanup=None) -> _ExtractedResponse:
-        """Split MEDIA tags, URLs, then bare paths (except ephemeral notices). Only bare paths
-        dedup against history; recover text if extraction leaves nothing to send."""
+        """Split MEDIA tags, URLs, then bare paths (except ephemeral notices); recover text if nothing is left. Bare paths
+        dedup against history and this reply's MEDIA tags, but not audio tags: email and others cannot send voice."""
         force_document = "[[as_document]]" in response
         pre_extract = response
         # Rebind the routed profile for Docker translation and bare-path validation (#109024).
@@ -4157,7 +4157,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             if not is_ephemeral_response:
                 found, text_content = self.extract_local_files(with_paths)
                 safe = {p: ok for p in found for ok in self.filter_local_delivery_paths([p], session_key=session_key)}
-        history = (await self._bounded_history_media_paths_for_session(session_key) if safe else None) or ()
+        history = {p for p, _ in media_files if Path(p).suffix.lower() not in _AUDIO_EXTS}.union((await self._bounded_history_media_paths_for_session(session_key) if safe else None) or ())
         suppressed = [p for p, ok in safe.items() if ok in history]
         if suppressed:
             logger.info("[%s] Suppressing %d bare local file path(s) already delivered in "

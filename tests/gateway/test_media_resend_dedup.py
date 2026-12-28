@@ -565,6 +565,48 @@ async def test_rewritten_file_is_attached_once(tmp_path, monkeypatch, name, uplo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["report.pdf", "chart.png"])
+async def test_rewritten_file_attached_by_tag_and_named_in_the_text_arrives_once(tmp_path, monkeypatch, name):
+    """"The new version is at <path>" plus "MEDIA:<path>" in one reply is one upload, and the text keeps the path."""
+    file = tmp_path / name
+    file.write_bytes(b"v2")
+    monkeypatch.setattr("gateway.platforms.base.validate_media_delivery_path", lambda path, **_: str(path))
+    adapter = _DummyAdapter()
+    adapter._keep_typing = _hold_typing
+    store = _StubStore([str(file)])
+    for message in store._transcript:
+        message["timestamp"] = file.stat().st_mtime - 60
+    adapter.set_session_store(store)
+
+    async def handler(_event):
+        return f"The new version is at {file}\nMEDIA:{file}"
+    adapter.set_message_handler(handler)
+    event = _make_event()
+    await adapter._process_message_background(event, build_session_key(event.source))
+
+    assert [unquote(path).removeprefix("file://") for path in adapter.documents + adapter.images_sent] == [str(file)]
+    assert adapter.sent[0]["content"] == f"The new version is at {file}"
+
+
+@pytest.mark.asyncio
+async def test_audio_attached_by_tag_and_named_in_the_text_still_arrives_without_voice_messages(tmp_path, monkeypatch):
+    """A platform that cannot send voice messages (email) delivers the audio only through the bare path."""
+    file = tmp_path / "talk.mp3"
+    file.write_bytes(b"v1")
+    monkeypatch.setattr("gateway.platforms.base.validate_media_delivery_path", lambda path, **_: str(path))
+    adapter = _DummyAdapter()  # has no send_voice
+    adapter._keep_typing = _hold_typing
+
+    async def handler(_event):
+        return f"Here is {file}\nMEDIA:{file}"
+    adapter.set_message_handler(handler)
+    event = _make_event()
+    await adapter._process_message_background(event, build_session_key(event.source))
+
+    assert adapter.documents == [str(file)]
+
+
+@pytest.mark.asyncio
 async def test_sent_file_edited_in_the_same_turn_is_not_attached_again(tmp_path, monkeypatch):
     """"Working on it", the file is written, "MEDIA:file": the stored turn can carry the time of its first line,
     which is older than the file. Naming the file later, also after a reconnect, does not send it again."""
