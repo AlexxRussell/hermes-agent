@@ -151,6 +151,14 @@ class TestStreamedEdit:
         assert sent == adapter.format_message(content) != content
 
     @pytest.mark.asyncio
+    async def test_edit_keeps_code_names_and_operators(self):
+        """Markers inside a name or between numbers are text; real emphasis beside them is still converted."""
+        text = "src/app/__init__.py holds 2**10 + x**4, __init__(self) returns 5*3 and 4*2"
+        assert (await self._edited(f"**Done** __today__ *now*: {text}"))[1] == f"*Done* *today* _now_: {text}"
+        emphasis = "can**not** __yes__/__no__ 10**GB** for **$5**, 套餐A**99元**，折扣**50%**，价格**99 元**"
+        assert (await self._edited(emphasis))[1] == "can*not* *yes*/*no* 10*GB* for *$5*, 套餐A*99元*，折扣*50%*，价格*99 元*"
+
+    @pytest.mark.asyncio
     async def test_edit_never_grows_past_one_message(self):
         """The bridge posts an edit's overflow as a new message, once per edit."""
         content = "| A long header here | Value |\n|---|---|\n" + "| x | y |\n" * 390

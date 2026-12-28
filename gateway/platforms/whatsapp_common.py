@@ -287,7 +287,11 @@ class WhatsAppBehaviorMixin(OwnAccessPolicyMixin):
             return content
         result = fence_markdown_tables(self._sanitize_outbound_text(content), TABLE_WIDTH)
         result, fences = _stash(r"```[\s\S]*?```", result, "FENCE")
-        result, codes = _stash(r"`[^`\n]+`", result, "CODE")
+        # ``__init__.py``, ``__init__(self)`` and sums like ``2**10`` or ``5*3`` stay as written, as code does.
+        result, codes = _stash(
+            r"`[^`\n]+`|__[a-z]\w{0,60}?__(?=\.[a-z]|\()"
+            r"|(?<![\w*)])[A-Za-z0-9_)]{1,40}(?:\*{1,2}\d{1,20})+(?![\w*]|[^\s*]{1,40}\*)",
+            result, "CODE")
         # Italic *text* → _text_ BEFORE bold so **bold** doesn't become italic;
         # lookarounds skip list bullets and bold delimiters.
         result = re.sub(r"(?<!\*)\*(?!\s|\*)([^*\n]*?\S[^*\n]*?)\*(?!\*)", r"_\1_", result)
