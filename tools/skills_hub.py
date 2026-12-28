@@ -440,10 +440,12 @@ class HubLockFile(_JsonStateFile):
         """Installed entries keyed by identifier. A ClawHub row is also keyed by the
         ``clawhub/<slug>`` id a catalog card installs, since the lock records ``@owner/slug``.
         That alias names its source, so a ClawHub install never answers for another source's
-        id. Exact identifiers win."""
+        id. Exact identifiers win. An identifier installed under two names answers with the copy
+        written last, so an installer reads back its own result."""
         from tools.skills_hub_clawhub import ClawHubSource
 
-        rows = [entry for entry in self.list_installed() if entry.get("identifier")]
+        rows = sorted((entry for entry in self.list_installed() if entry.get("identifier")),
+                      key=lambda entry: str(entry.get("updated_at") or ""))
         installed = {entry["identifier"]: entry for entry in rows}
         for entry in rows:
             if entry.get("source") == "clawhub":

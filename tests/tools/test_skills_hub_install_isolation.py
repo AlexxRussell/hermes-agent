@@ -109,6 +109,19 @@ def test_given_name_wins_over_the_skills_own_name_from_install_to_removal(hub_di
     assert on_disk() == {"review": _review("a1")}
 
 
+def test_forced_reinstall_is_read_back_when_the_skill_is_also_kept_under_a_given_name(hub_dirs, monkeypatch):
+    """The install card's "Force reinstall" rewrites the plain copy; the renamed one must not answer for it."""
+    from tools.connectors.catalog import HostInstaller
+
+    url = "https://example.org/a/SKILL.md"
+    monkeypatch.setattr(hub, "_guarded_http_get", lambda url, **kw: SimpleNamespace(status_code=200, text=_review("a")))
+    monkeypatch.setattr(cli_hub, "_sources", lambda: [UrlSource()])
+    assert cli_hub.do_install(url, skip_confirm=True)
+    assert cli_hub.do_install(url, name_override="my-review", skip_confirm=True)
+
+    assert HostInstaller().install_skill(url, force=True) == {"name": "review", "already_installed": False}
+
+
 @pytest.mark.parametrize("extra, loaded_as", [("", ["my-review"]), ("  name: inner\n", [])])
 def test_given_name_is_the_one_the_loader_reads_from_broken_yaml(hub_dirs, monkeypatch, extra, loaded_as):
     """The loader reads a header that is not valid YAML line by line; a name it would not use is refused."""
