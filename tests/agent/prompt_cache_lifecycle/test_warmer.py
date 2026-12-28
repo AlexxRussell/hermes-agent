@@ -472,6 +472,29 @@ def test_a_keep_alive_the_runtime_does_not_price_leaves_the_run_going_and_its_re
     assert warmer._run.budget.spent_usd > 0 and agent.session_estimated_cost_usd == 0.0
 
 
+@pytest.mark.parametrize("model", ["Opus", "opus[1m]", "sonnet[1m]"])
+def test_a_short_model_name_in_any_spelling_keeps_the_cache_warm(monkeypatch, model):
+    """``delegation.model`` reaches the child as typed, and the price lookup only knew the exact alias, so a child set
+    to ``Opus`` or ``opus[1m]`` never got a keep-alive."""
+    import providers
+    from agent.usage_pricing import CostResult
+
+    unknown = CostResult(amount_usd=None, status="unknown", source="none", label="n/a")
+    profile = SimpleNamespace(
+        prompt_cache_spec="anthropic_spec", get_usage_cost=lambda model, usage: unknown,
+        model_aliases={"opus": "claude-opus-5-6[1m]", "sonnet": "claude-sonnet-5[1m]"})
+    real = providers.get_provider_profile
+    monkeypatch.setattr(providers, "get_provider_profile", lambda name: profile if name == "process-claude" else real(name))
+    agent = _agent(provider="process-claude", base_url="process://process-claude", model=model)
+    warmer = pcw.get_prompt_cache_warmer(agent)
+
+    assert _arm(agent, {**_request(), "model": model}) is None, warmer.status
+    _fire(warmer)
+
+    assert [sent["model"] for sent in agent._anthropic_client.calls] == [model]  # priced by the alias, sent as typed
+    assert warmer.status["state"] == "scheduled" and warmer._run.budget.spent_usd > 0, warmer.status
+
+
 @pytest.mark.parametrize("base_url, header", [
     ("process://process-claude", None), ("https://openrouter.ai/api/v1", {"X-OpenRouter-Cache": "false"})])
 def test_a_keep_alive_to_a_local_process_carries_no_gateway_header(base_url, header):

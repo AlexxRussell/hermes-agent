@@ -1048,8 +1048,10 @@ class PromptCacheWarmer:
         if base_url.startswith("process://"):
             profile = get_provider_profile(agent.provider or "")
             if getattr(profile, "prompt_cache_spec", None) == "anthropic_spec":
-                model = str(agent.model or "")
-                model = (getattr(profile, "model_aliases", None) or {}).get(model, model)  # "opus" has no price row
+                # "opus" has no price row, nor has "Opus" or "opus[1m]": an alias is looked up in any case, as /model does.
+                aliases = {k.lower(): v for k, v in (getattr(profile, "model_aliases", None) or {}).items()}
+                typed = str(agent.model or "")
+                model = aliases.get(typed.lower()) or aliases.get(typed.lower().removesuffix("[1m]"), typed)
                 return model.removesuffix("[1m]"), {
                     "provider": "anthropic", "base_url": "", "api_key": ""}
         return agent.model, {"provider": agent.provider, "base_url": agent.base_url,
