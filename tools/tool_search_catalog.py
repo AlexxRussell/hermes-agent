@@ -275,7 +275,8 @@ def _terms(words: set[str], query: str, frequencies: Counter[str], size: int) ->
     return list(terms.values())
 
 
-def _score(entry: CatalogEntry, terms: list[_Term], anchored: bool, personal: bool) -> Match | None:
+def _score(entry: CatalogEntry, terms: list[_Term], anchored: bool, personal: bool,
+           by_name: bool = False) -> Match | None:
     score = relevance = 0.0
     missing = []
     content = False
@@ -291,7 +292,9 @@ def _score(entry: CatalogEntry, terms: list[_Term], anchored: bool, personal: bo
         score += term.weight
         relevance += term.weight * weight * (1 if term.stem in entry.fields else 0.7)
     coverage = score / sum(t.weight for t in terms) if terms else 1.0
-    if not anchored and (coverage < _PARTIAL_COVERAGE or (not content and any(t.stem not in _ACTIONS for t in terms))):
+    latin = [t for t in terms if t.word.isascii() and t.stem not in _ACTIONS] if by_name else []
+    named = latin and all(max(entry.fields.get(a, 0) for a in t.alternatives) > _TEXT_WEIGHT for t in latin)
+    if not anchored and ((coverage < _PARTIAL_COVERAGE and not named) or (not content and any(t.stem not in _ACTIONS for t in terms))):
         return None
     strong = coverage >= _STRONG_COVERAGE and all(t.known for t in terms)
     if hint_matches >= 2 and len(missing) == 1 and content:
@@ -310,12 +313,12 @@ def _corpus_stats(catalog: list[CatalogEntry]) -> Counter[str]:
 
 
 def _rank(pool: list[CatalogEntry], words: set[str], query: str, anchored: bool,
-          stats: Counter[str] | None = None) -> list[Match]:
+          stats: Counter[str] | None = None, by_name: bool = False) -> list[Match]:
     terms = _terms(words, query, stats or _corpus_stats(pool), len(pool))
     if not terms and not anchored:
         return []
     personal = "my" in words and any(t.stem in _ACTIONS["list"] for t in terms)
-    hits = [hit for entry in pool if (hit := _score(entry, terms, anchored, personal))]
+    hits = [hit for entry in pool if (hit := _score(entry, terms, anchored, personal, by_name))]
     return sorted(hits, key=lambda h: (h.tier != "strong", -h.coverage, -h.relevance, len(h.entry.name), h.entry.name))
 
 
@@ -378,6 +381,10 @@ def resolve_search(catalog: list[CatalogEntry], query: str, limit: int, *,
                        or set(_tokenize(h.entry.name)) <= query_tokens]
         if direct_hits:
             return Resolution("loaded", loaded=tuple(direct_hits[:2]))
+        if mixed and not partial:
+            # 发送email消息给客户: when each other word belongs to another tool, no tool has enough of them.
+            # Then the tool that carries the Latin words in its name is still worth showing.
+            partial = _rank(local, words, query, False, stats, by_name=True)[:3]
     merged = [h for pair in zip_longest(strong, vendor) for h in pair if h]
     hits = {h.entry.name: h for h in ([Match(exact)] if exact else [])}
     for hit in merged + partial:

@@ -1091,6 +1091,19 @@ class TestNonLatinRetrieval:
         result = resolve_search(self._catalog(), query, 5, loaded=[], services=set())
         assert (result.outcome, result.hits[0].entry.name, result.unmatched) == (outcome, name, unmatched)
 
+    def test_words_of_other_tools_do_not_hide_the_one_the_latin_word_names(self):
+        # 消息 and 客户 each belong to another tool, so every tool scored a third.
+        result = resolve_search(self._catalog(), "发送email消息给客户", 5, loaded=[], services=set())
+        assert [(h.entry.name, h.tier, set(h.missing)) for h in result.hits] == [("send_email", "partial", {"消息", "客户"})]
+
+    def test_a_latin_word_outside_the_tool_name_brings_no_unrelated_tool(self):
+        catalog = self._catalog() + build_catalog([_td("git_show", "Show a commit", {"id": {"type": "string"}})])
+        assert not resolve_search(catalog, "按ID查找客户消息", 5, loaded=[], services=set()).hits
+        monitor = build_catalog([_td("host_stats", "查看服务器内存使用率")])
+        memory = build_catalog([_td("memory", "Save a note to memory")])
+        result = resolve_search(self._catalog() + monitor, "服务器 memory 使用率", 5, loaded=memory, services=set())
+        assert (result.outcome, result.hits[0].entry.name) == ("partial", "host_stats")
+
     def test_service_known_by_two_scripts_answers_to_either(self):
         services = {Service("wechat", "WeChat 微信", connected=False)}
         for query in ("wechat send", "微信 发送", "微信"):
