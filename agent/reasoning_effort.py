@@ -446,8 +446,20 @@ def route_effort(
     base_url: Optional[str] = None,
 ) -> Optional[str]:
     """The level the (provider, model) route is sent for a requested one."""
-    return clamp_effort(effort, route_supported_efforts(provider, model, api_mode, base_url),
-                        route_effort_overrides(provider, model, base_url))
+    level = clamp_effort(effort, route_supported_efforts(provider, model, api_mode, base_url),
+                         route_effort_overrides(provider, model, base_url))
+    # The chat request of an alibaba profile clamps once more, onto the model's own levels.
+    known = _DASHSCOPE_THINKING.get((model or "").strip().lower())
+    if known is None or level == "none" or api_mode in {"anthropic_messages", "codex_responses"}:
+        return level
+    from providers import get_provider_profile
+    profile = get_provider_profile(str(provider or ""))
+    if not profile or not profile.name.startswith("alibaba"):
+        return level
+    from hermes_cli.runtime_provider_custom import has_named_custom_provider
+    if has_named_custom_provider(str(provider)):
+        return level  # the user's own endpoint under that name or alias: a custom route, sent as asked
+    return clamp_effort(level, known[0])
 
 
 # The accepted-level list llama-server's chat-template check names ('reasoning_effort "medium" is
