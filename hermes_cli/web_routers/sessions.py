@@ -645,7 +645,10 @@ async def search_sessions(
 
             # One long conversation can fill that window alone: then read each conversation's best hit.
             if add_content_matches():
-                add_content_matches(spread=SessionSpread(per_session=1))
+                try:
+                    add_content_matches(spread=SessionSpread(per_session=1))
+                except PersistenceError:  # as in the search tool: the hits already read still answer
+                    _log.debug("Session-spread search failed for %r", q[:200], exc_info=True)
 
             # Title matches fill any remaining slots (#66242): the FTS index
             # only covers message content, so a term that lives solely in a
