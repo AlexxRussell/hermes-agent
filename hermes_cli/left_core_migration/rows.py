@@ -323,13 +323,13 @@ LEFT_CORE: tuple[LeftCoreFeature, ...] = (
         enable_env=("SIMPLEX_WS_URL",),
     ),
     # IRC: server and channel ran both the adapter and the standalone sender (the nickname has a default). The strip
-    # set is core's (its manifest's names).
+    # set is core's plus the SASL login the plugin added: its manifest's names.
     _labs_platform(
         "irc", "IRC", left_at=68, cred_sets=((("server", "IRC_SERVER"), ("channel", "IRC_CHANNEL")),),
         unchanged="IRC_* settings, platforms.irc and IRC_HOME_CHANNEL are unchanged",
-        secret_env=("IRC_SERVER_PASSWORD", "IRC_NICKSERV_PASSWORD"),
-        private_env=("IRC_SERVER", "IRC_CHANNEL", "IRC_NICKNAME", "IRC_PORT", "IRC_USE_TLS", "IRC_ALLOWED_USERS",
-                     "IRC_ALLOW_ALL_USERS", "IRC_HOME_CHANNEL"),
+        secret_env=("IRC_SERVER_PASSWORD", "IRC_NICKSERV_PASSWORD", "IRC_SASL_PASSWORD"),
+        private_env=("IRC_SERVER", "IRC_CHANNEL", "IRC_NICKNAME", "IRC_PORT", "IRC_USE_TLS", "IRC_SASL_USERNAME",
+                     "IRC_ALLOWED_USERS", "IRC_ALLOW_ALL_USERS", "IRC_HOME_CHANNEL"),
         enable_env=("IRC_SERVER", "IRC_CHANNEL"),
     ),
     LeftCoreFeature(

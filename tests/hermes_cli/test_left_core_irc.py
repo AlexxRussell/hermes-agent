@@ -139,9 +139,25 @@ def test_a_home_that_never_ran_it_in_core_is_told_the_install_command(tmp_path, 
 
 
 def test_child_processes_keep_the_irc_strip_set_core_had():
-    """While core shipped IRC its manifest kept these out of every child; the row does with the plugin absent."""
+    """While core shipped IRC its manifest kept these out of every child; the row does with the plugin absent, and
+    the SASL login its plugin added with them."""
     from terminal_backends import local_env_policy as policy
     assert {n for n in policy._HERMES_PROVIDER_ENV_BLOCKLIST if n.startswith("IRC_")} == {
         "IRC_ALLOWED_USERS", "IRC_ALLOW_ALL_USERS", "IRC_CHANNEL", "IRC_HOME_CHANNEL", "IRC_NICKNAME",
-        "IRC_NICKSERV_PASSWORD", "IRC_PORT", "IRC_SERVER", "IRC_SERVER_PASSWORD", "IRC_USE_TLS"}
-    assert {"IRC_NICKSERV_PASSWORD", "IRC_SERVER_PASSWORD"} <= policy._ALWAYS_STRIP_KEYS
+        "IRC_NICKSERV_PASSWORD", "IRC_PORT", "IRC_SASL_PASSWORD", "IRC_SASL_USERNAME", "IRC_SERVER",
+        "IRC_SERVER_PASSWORD", "IRC_USE_TLS"}
+    assert {"IRC_NICKSERV_PASSWORD", "IRC_SASL_PASSWORD", "IRC_SERVER_PASSWORD"} <= policy._ALWAYS_STRIP_KEYS
+
+
+def test_a_terminal_command_never_sees_the_irc_logins_without_the_plugin(tmp_path, monkeypatch):
+    """No ``irc`` plugin in the home (removed, or a profile that never had it), its settings still in the gateway's
+    environment: a command the agent runs reads none of the three logins."""
+    from terminal_backends.local import _make_run_env
+    monkeypatch.setenv("HERMES_HOME", str(_home(tmp_path)))
+    logins = {"IRC_SERVER_PASSWORD": "made-up-1", "IRC_NICKSERV_PASSWORD": "made-up-2",
+              "IRC_SASL_USERNAME": "made-up-3", "IRC_SASL_PASSWORD": "made-up-4"}
+    for name, value in (logins | {"IRC_CLIENT_THEME": "dark"}).items():
+        monkeypatch.setenv(name, value)
+    env = _make_run_env({})
+    assert env["IRC_CLIENT_THEME"] == "dark"  # another program's own variable still passes
+    assert [name for name in env if name in logins] == []
