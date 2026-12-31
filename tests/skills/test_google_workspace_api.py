@@ -1,7 +1,9 @@
 """Tests for Google Workspace gws bridge and CLI wrapper."""
 
+import gzip
 import importlib.util
 import json
+import mimetypes
 import os
 import subprocess
 import sys
@@ -263,6 +265,36 @@ def test_drive_upload_convert_imports_as_native_type(api_module, monkeypatch, tm
         api_module.drive_upload(types.SimpleNamespace(path=str(png), **base))
     assert len(drive.created) == 1
     assert "--convert" in capsys.readouterr().err
+
+
+def test_drive_upload_convert_does_not_depend_on_the_hosts_mime_tables(api_module, monkeypatch, tmp_path):
+    """A host whose tables miss Office types, or call .csv an Excel file, still imports each file as what it is."""
+    drive = _install_fake_drive(api_module, monkeypatch, {})
+    sent = []
+    http = sys.modules["googleapiclient.http"]
+    monkeypatch.setattr(http, "MediaFileUpload", lambda path, mimetype=None, resumable=False: sent.append(mimetype))
+    mimetypes.guess_type("load.txt")  # the tables are read on first use
+    monkeypatch.delitem(mimetypes.types_map, ".docx", raising=False)
+    monkeypatch.setitem(mimetypes.types_map, ".csv", "application/vnd.ms-excel")
+    base = dict(name="", parent="", mime_type="", convert=True)
+    for name in ("Plan.DOCX", "data.csv"):
+        (tmp_path / name).write_bytes(b"x")
+        api_module.drive_upload(types.SimpleNamespace(path=str(tmp_path / name), **base))
+    assert [body["mimeType"].rsplit(".", 1)[-1] for body in drive.created] == ["document", "spreadsheet"]
+    assert sent == ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/csv"]
+
+
+def test_drive_upload_convert_refuses_a_compressed_file(api_module, monkeypatch, tmp_path, capsys):
+    """``data.csv.gz`` is not CSV: Drive would get gzip bytes labelled text/csv. Without --convert it uploads."""
+    drive = _install_fake_drive(api_module, monkeypatch, {})
+    src = tmp_path / "data.csv.gz"
+    src.write_bytes(gzip.compress(b"a,b\n1,2\n"))
+    base = dict(path=str(src), name="", parent="", mime_type="")
+    with pytest.raises(SystemExit):
+        api_module.drive_upload(types.SimpleNamespace(convert=True, **base))
+    assert drive.created == [] and "Decompress data.csv.gz first" in capsys.readouterr().err
+    api_module.drive_upload(types.SimpleNamespace(convert=False, **base))
+    assert drive.created == [{"name": "data.csv.gz"}]
 
 
 def test_drive_download_follows_shortcut_to_its_target(api_module, monkeypatch, tmp_path, capsys):

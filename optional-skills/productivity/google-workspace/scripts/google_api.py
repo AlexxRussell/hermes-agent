@@ -711,6 +711,27 @@ _DRIVE_IMPORT_TARGETS = {
     "application/vnd.oasis.opendocument.presentation": _GSLIDES,
 }
 
+# The type of each importable extension. ``mimetypes`` answers from the host's own tables: a container without any
+# knows no Office type before Python 3.14, and another program can have registered ``.csv`` as its own.
+_DRIVE_IMPORT_SOURCES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".rtf": "application/rtf",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+}
+
 
 def drive_upload(args):
     """Upload a local file to Drive. Falls through to Python client even when gws
@@ -723,12 +744,21 @@ def drive_upload(args):
         print(f"ERROR: file not found: {local_path}", file=sys.stderr)
         sys.exit(1)
 
-    mime = args.mime_type or mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
+    guessed, encoding = mimetypes.guess_type(str(local_path))
+    mime = args.mime_type or guessed or "application/octet-stream"
     metadata = {"name": args.name or local_path.name}
     if args.parent:
         metadata["parents"] = [args.parent]
     if getattr(args, "convert", False):
+        if not args.mime_type:
+            mime = _DRIVE_IMPORT_SOURCES.get(local_path.suffix.lower(), mime)
         native = _DRIVE_IMPORT_TARGETS.get(mime)
+        if native and encoding and not args.mime_type:  # ``data.csv.gz`` is guessed as text/csv; its bytes are not
+            print(
+                f"ERROR: --convert can't import a {encoding}-compressed file. Decompress {local_path.name} first.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         if not native:
             print(
                 f"ERROR: --convert can't import {mime} into a Google Doc, Sheet or Slides. "
