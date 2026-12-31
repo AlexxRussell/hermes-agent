@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from hermes_cli.main import main
+from hermes_cli.runtime_provider import resolve_runtime_provider
 
 
 def _run(monkeypatch, capsys, argv):
@@ -33,6 +34,25 @@ def test_model_list_prints_catalog_and_marks_configured_default(monkeypatch, cap
     code, out, _ = _run(monkeypatch, capsys, ["model", "--list"])
     assert code == 0
     assert "  * gemini-2.5-flash" in out and "    gemini-3-flash-preview" in out
+
+
+@pytest.mark.parametrize("provider", ["", "  provider: auto\n"])
+@pytest.mark.parametrize("saved", ["", "providers:\n  custom: {base_url: 'http://other.lan/v1', api_key: k}\n"])
+def test_model_list_without_a_provider_lists_the_endpoint_chat_uses(monkeypatch, capsys, provider, saved):
+    """A server on the LAN with no provider named: chat talks to it whatever keys are set, so it is what is listed.
+    A saved endpoint that happens to be called ``custom`` does not take its place."""
+    base_url = "http://192.168.1.50:11434/v1"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setattr("hermes_cli.models.fetch_api_models",
+                        lambda _key, url, **_kw: ["served-a", "served-b"] if url == base_url else [])
+    Path(os.environ["HERMES_HOME"], "config.yaml").write_text(
+        f"model:\n{provider}  base_url: {base_url}\n  default: served-b\n{saved}", encoding="utf-8")
+
+    chat = resolve_runtime_provider()
+    code, out, err = _run(monkeypatch, capsys, ["model", "--list", "--json"])
+    assert (code, chat["base_url"]) == (0, base_url), err
+    assert json.loads(out) == {"schema_version": 1, "provider": chat["provider"], "current": "served-b",
+                               "models": ["served-a", "served-b"]}
 
 
 def test_model_list_asks_only_the_named_endpoint(monkeypatch, capsys):
