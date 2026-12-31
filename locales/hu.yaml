@@ -1607,9 +1607,6 @@ platform:
   email:
     image_line: "Kép: {url}"
     standalone_subject: "Hermes Agent"
-  irc:
-    quit_message: "Hermes Agent leáll"
-    standalone_quit: "kézbesítve"
   relay:
     confirm_approve_once: "Jóváhagyás egyszer"
     confirm_always_approve: "Mindig jóváhagy"
