@@ -7,6 +7,7 @@ import threading
 
 import pytest
 
+from hermes_cli.inventory import build_models_payload, load_picker_context
 from hermes_cli.main import main
 from hermes_cli.runtime_provider import resolve_runtime_provider
 
@@ -95,3 +96,49 @@ def test_model_list_asks_only_the_named_endpoint(monkeypatch, capsys):
 
     code, out, err = _run(monkeypatch, capsys, ["model", "--list", "--provider", "no-such-provider"])
     assert (code, out) == (1, "") and "Unknown provider 'no-such-provider'" in err
+
+
+def test_model_list_refresh_replaces_only_the_named_accounts_list_and_only_when_answered(monkeypatch, capsys):
+    """Two accounts on one proxy URL keep a cached list each. Refreshing one leaves the other's in the picker, and a
+    refresh while the proxy is down loses neither."""
+    served, status = {"key-a": ["model-a1"], "key-b": ["model-b1"]}, [200]
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_GET(self):
+            models = served.get(self.headers.get("Authorization", "").removeprefix("Bearer "), [])
+            body = json.dumps({"data": [{"id": model} for model in models]}).encode()
+            self.send_response(status[0] if self.path == "/v1/models" else 404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/v1"
+    Path(os.environ["HERMES_HOME"], "config.yaml").write_text(
+        f"providers:\n  work: {{base_url: '{url}', api_key: key-a}}\n  home: {{base_url: '{url}', api_key: key-b}}\n",
+        encoding="utf-8")
+
+    def listed(*argv):
+        code, out, err = _run(monkeypatch, capsys, ["model", "--list", "--json", *argv])
+        assert code == 0, err
+        return json.loads(out)["models"]
+
+    def picker():  # what a chat's picker shows without asking any server
+        rows = build_models_payload(load_picker_context(), probe_custom_providers=False, non_blocking_catalogs=True)
+        return {row["slug"]: row["models"] for row in rows["providers"] if row["slug"] in ("work", "home")}
+
+    try:
+        assert (listed("--provider", "work"), listed("--provider", "home")) == (["model-a1"], ["model-b1"])
+        served["key-a"] = ["model-a1", "model-a2"]
+        assert listed("--provider", "work", "--refresh") == ["model-a1", "model-a2"]
+        assert picker() == {"work": ["model-a1", "model-a2"], "home": ["model-b1"]}
+        status[0] = 503
+        listed("--provider", "work", "--refresh")
+        assert picker() == {"work": ["model-a1", "model-a2"], "home": ["model-b1"]}
+    finally:
+        server.shutdown()
+        server.server_close()

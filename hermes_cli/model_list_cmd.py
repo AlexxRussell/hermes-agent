@@ -13,11 +13,11 @@ from typing import Any
 
 from hermes_cli.config import load_config
 from hermes_cli.inventory import build_models_payload, load_picker_context
-from hermes_cli.models import clear_provider_models_cache, normalize_provider, provider_label, provider_model_ids
+from hermes_cli.models import normalize_provider, provider_label, provider_model_ids
 from hermes_cli.models_catalog_static import listed_canonical_providers
 from hermes_cli.runtime_provider import _get_model_config, resolve_requested_provider, uses_local_endpoint
 from hermes_cli.runtime_provider_custom import (
-    _get_named_custom_provider, is_routable_provider, named_custom_provider_config_path,
+    is_routable_provider, named_custom_provider_config_path,
 )
 
 
@@ -35,12 +35,11 @@ def _resolve_provider(requested: str | None) -> str:
 
 
 def _endpoint_row(provider: str, refresh: bool) -> dict[str, Any] | None:
-    """The picker's row for a saved endpoint. Only that endpoint is contacted, on a refresh too."""
-    if refresh and (entry := _get_named_custom_provider(provider, resolve_credentials=False)):
-        clear_provider_models_cache(f"custom:{entry['base_url'].rstrip('/').lower()}")
+    """The picker's row for a saved endpoint. Only that endpoint is contacted, on a refresh too, and a refresh
+    replaces only its own cached list, once the server has answered."""
     ctx = replace(load_picker_context(), current_provider=provider, current_model="", current_base_url="")
     rows = build_models_payload(ctx, probe_custom_providers=False, probe_current_custom_provider=True,
-                                non_blocking_catalogs=True)["providers"]
+                                non_blocking_catalogs=True, refresh_current_custom=refresh)["providers"]
     return next((row for row in rows if row.get("is_user_defined") and row.get("is_current")), None)
 
 

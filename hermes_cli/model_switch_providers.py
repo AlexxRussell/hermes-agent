@@ -95,8 +95,9 @@ _DEAD_ENDPOINT_WAIT_S = 5.0
 def _fetch_picker_live_models(
     api_key: Any, api_url: str, native_catalog_provider: str, preserve_native_models: bool,
     headers: dict[str, str] | None = None, timeout: float = 5.0,
-    api_mode: str | None = None, *, cache: bool = True) -> list[str] | None:
-    """Fetch picker models with native Ollama and cached generic discovery."""
+    api_mode: str | None = None, *, cache: bool = True, refresh: bool = False) -> list[str] | None:
+    """Fetch picker models with native Ollama and cached generic discovery. ``refresh`` asks the server
+    even over a warm cache row, which only a successful answer replaces."""
     from hermes_cli.models import _get_ollama_native_headers, cached_fetch_api_models, fetch_api_models
     from hermes_cli.models_local import (
         _OLLAMA_LOCAL_MODELS_CACHE_TTL,
@@ -108,7 +109,7 @@ def _fetch_picker_live_models(
     if callable(api_key):
         # Let the catalog cache decide whether any token or network I/O is needed.
         return cached_fetch_api_models(
-            api_key, api_url, timeout=timeout, headers=headers, api_mode=api_mode,
+            api_key, api_url, timeout=timeout, headers=headers, api_mode=api_mode, force_refresh=refresh,
             fetch_models=lambda: _fetch_picker_live_models(
                 materialize_probe_api_key(api_key), api_url, native_catalog_provider,
                 preserve_native_models, headers, timeout, api_mode, cache=False))
@@ -154,7 +155,7 @@ def _fetch_picker_live_models(
         native_models = (
             cached_fetch_api_models(
                 api_key, api_url, timeout=native_budget, headers=headers, api_mode=api_mode,
-                fetch_models=_probe_native_catalog, ttl_seconds=_OLLAMA_LOCAL_MODELS_CACHE_TTL)
+                fetch_models=_probe_native_catalog, ttl_seconds=_OLLAMA_LOCAL_MODELS_CACHE_TTL, force_refresh=refresh)
             if cache else _probe_native_catalog())
         if native_models is not None:
             return native_models
@@ -162,7 +163,8 @@ def _fetch_picker_live_models(
         api_url = _normalize_openai_base_url(api_url)
         timeout = max(timeout - (time.monotonic() - started), native_budget)  # one wait, not two
     generic_models = (cached_fetch_api_models if cache else fetch_api_models)(
-        api_key, api_url, timeout=timeout, headers=resolved_headers, api_mode=api_mode)
+        api_key, api_url, timeout=timeout, headers=resolved_headers, api_mode=api_mode,
+        **({"force_refresh": refresh} if cache else {}))
     return generic_models if generic_models or use_native else None
 
 
@@ -746,7 +748,7 @@ def _load_slow_catalog_in_background(
 def _discover_endpoint_models(
     api_key: Any, api_url: str, native_catalog_provider: str, has_explicit_models: bool, *,
     headers: dict | None, api_mode: str | None, probe_live: bool, discovery_allowed: bool,
-    fast_custom_probe: bool, is_current: bool = True) -> tuple[list | None, bool]:
+    fast_custom_probe: bool, is_current: bool = True, refresh: bool = False) -> tuple[list | None, bool]:
     """Return ``(models, native_catalog_empty)`` for a custom endpoint row.
 
     ``probe_live`` runs the native-aware picker fetch; otherwise, when discovery is allowed, a
@@ -771,7 +773,7 @@ def _discover_endpoint_models(
         try:
             live_models = _fetch_picker_live_models(
                 api_key, api_url, native_catalog_provider, has_explicit_models,
-                headers=headers, timeout=timeout, api_mode=api_mode)
+                headers=headers, timeout=timeout, api_mode=api_mode, refresh=refresh)
             is_native = isinstance(live_models, _NativePickerModelList)
             if is_native and has_explicit_models:
                 return None, False
@@ -871,6 +873,7 @@ class _PickerBuild:
     # GUI read path: catalogs are read from cache only; stale/missing ones warm in the background.
     non_blocking_catalogs: bool = False
     incomplete_catalogs: set[str] | None = None
+    refresh_current_custom: bool = False  # ask the current custom endpoint again; every other cache row stays
     expired: dict[str, OAuthExpiry] = field(default_factory=dict)
     results: list = field(default_factory=list)
     seen_slugs: set = field(default_factory=set)  # lowercase-normalized to catch case variants
@@ -982,7 +985,7 @@ class _PickerBuild:
             api_key, api_url, native_provider, has_explicit_models,
             headers=headers, api_mode=api_mode, probe_live=probe_live,
             discovery_allowed=discovery_allowed, fast_custom_probe=self.resolved_fast_custom_probe,
-            is_current=is_current)
+            is_current=is_current, refresh=is_current and self.refresh_current_custom)
         return discovered, native_catalog_empty, probe_live
 
 
@@ -1419,7 +1422,7 @@ def list_authenticated_providers(
     probe_custom_providers: bool = True, probe_current_custom_provider: bool = False,
     for_picker: bool = False, excluded_providers: list | None = None,
     non_blocking_catalogs: bool = False, fast_custom_probe: bool | None = None,
-    incomplete_catalogs: set[str] | None = None) -> list[dict]:
+    incomplete_catalogs: set[str] | None = None, refresh_current_custom: bool = False) -> list[dict]:
     """Detect which providers have credentials and list their curated (not full models.dev) models.
 
     An optional ``incomplete_catalogs`` collects slugs whose uncached membership is unknown
@@ -1474,7 +1477,7 @@ def list_authenticated_providers(
         probe_custom_providers=probe_custom_providers, probe_current_custom_provider=probe_current_custom_provider,
         refresh=refresh, excluded={str(p).strip().lower() for p in (excluded_providers or []) if p},
         non_blocking_catalogs=non_blocking_catalogs, fast_custom_probe=fast_custom_probe,
-        incomplete_catalogs=incomplete_catalogs,
+        incomplete_catalogs=incomplete_catalogs, refresh_current_custom=refresh_current_custom,
         curated=_build_curated_lists(current_provider, current_base_url, current_model,
                                      non_blocking=non_blocking_catalogs))
 
