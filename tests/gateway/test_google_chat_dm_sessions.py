@@ -190,3 +190,18 @@ def test_a_cli_handoff_binds_the_session_its_reply_resolves_to():
     _dest, handoff_key = _handoff_destination(Platform("google_chat"), "spaces/S", opened, None, adapter)
     assert handoff_key == build_session_key(SessionSource(
         platform=Platform("google_chat"), chat_id="spaces/S", chat_type="dm", user_id="ana@example.com", thread_id=opened))
+
+
+def test_a_failed_space_lookup_does_not_detach_a_handoff_from_its_reply(adapter):
+    """Opening the session showed that the home is a DM; an error on the next lookup must not file it as a group."""
+    opened = "spaces/S/threads/OPENED"
+    adapter._get_space = AsyncMock(side_effect=[{"name": "spaces/S", "sessionState": "THREAD"}, _FakeHttpError(429)])
+    adapter._session_spaces = SessionSpaces(adapter._get_space)
+    adapter._call_with_retry = AsyncMock(return_value={"name": "spaces/S/messages/1", "thread": {"name": opened}})
+    assert asyncio.run(adapter.create_handoff_thread("spaces/S", "Hermes — work")) == opened
+
+    _dest, handoff_key = _handoff_destination(Platform("google_chat"), "spaces/S", opened, None, adapter)
+
+    assert adapter._get_space.await_count == 2
+    assert handoff_key == build_session_key(SessionSource(
+        platform=Platform("google_chat"), chat_id="spaces/S", chat_type="dm", user_id="ana@example.com", thread_id=opened))

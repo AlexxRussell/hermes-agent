@@ -1717,7 +1717,9 @@ class GoogleChatAdapter(BasePlatformAdapter):
             info = await self._get_space(chat_id)
         except HttpError as exc:
             logger.debug("[GoogleChat] get_chat_info failed: %s", _exc_text(exc))
-            return {"name": chat_id, "type": "group", "chat_id": chat_id}
+            # Only a DM has Chat sessions, and what is known about them outlives a failed lookup.
+            sessions = await self._session_spaces.on({"name": chat_id})
+            return {"name": chat_id, "type": "dm" if sessions else "group", "chat_id": chat_id}
         space_type = (info.get("spaceType") or info.get("type") or "").upper()
         return {
             "name": info.get("displayName") or chat_id,
