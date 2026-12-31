@@ -2,18 +2,23 @@
 import contextlib
 import json
 import os
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import hermes_yaml as yaml
 import session_rules.hosted_rename as rename_rules
+from gateway import hosted_room_driver as driver, hosted_rooms
 from gateway.hosted_rooms import local_authority_gateway_id
 from gateway.session_hosted_member_homes import rename_under_way
 from hermes_cli import profiles
 from hermes_cli.config_backend import read_config_doc
 from hermes_cli.profile_identity import _migrate_group_seats, repair_group_seats
 from persistence_assembly import open_persistence, profile_scope
+from tui_gateway.hosted_room_service import HostedRoomService
 
 
 @pytest.fixture()
@@ -133,6 +138,40 @@ def test_a_turn_waits_only_while_its_member_is_being_renamed(root):
     for path in (root / "profiles" / ".deleted" / "scout", renamed / "profile.yaml"):
         os.utime(path, (1, 1))
     assert not rename_under_way("scout", None) and not rename_under_way("ranger", None)
+
+
+def test_a_rename_between_a_reply_and_its_receipt_does_not_stop_the_group(root, monkeypatch):
+    """The reply is in the log under the old profile name; the next pass adds only its receipt and goes on."""
+    _group(root, "room", "scout", "owner")
+    real = hosted_rooms.append_event
+
+    def rename_after_the_reply(*args, **kwargs):
+        event = real(*args, **kwargs)
+        if kwargs["kind"] == "message.member" and (root / "profiles" / "scout").exists():
+            profiles.rename_profile("scout", "ranger")
+        return event
+
+    with open_persistence(profile_scope(home=root)) as store:
+        service = HostedRoomService(SimpleNamespace(_methods={}, _sessions={}, _sessions_lock=threading.Lock()),
+                                    store=store, placement="profile")
+        service.send(room_id="room", event_id="ask", payload={"text": "Status?", "thread_id": "thread"})
+        binding = service.bindings()[0]
+        lease = service.runtime._ensure_lease(binding)
+        task = driver.list_tasks(store, placement="profile", room_id="room", status="queued")[0]
+        attempt = driver.start_task(store, task["identity"], lease, placement="profile", expected_cancel_generation=0,
+                                    clock=time.time)
+        driver.settle_task(store, attempt, placement="profile", settlement_id="done", status="settled",
+                           result={"text": "All green."}, clock=time.time)
+        monkeypatch.setattr(hosted_rooms, "append_event", rename_after_the_reply)
+        for _pass in range(2):
+            service.prepare_room(binding)
+        events = service._events("room")
+        assert [event["kind"] for event in events] == [
+            "message.user", "message.member", "room.members_changed", "turn.settled"]
+        assert events[1]["actor"]["profile"] == "scout"
+        waiting = driver.list_tasks(store, placement="profile", room_id="room", status="queued")
+    assert _seats(root, "room") == {"seat-scout": "ranger", "seat-owner": "owner"}
+    assert [task["payload"]["target_profile"] for task in waiting] == ["owner"]
 
 
 def _deleted(root):

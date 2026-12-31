@@ -1155,6 +1155,11 @@ def plan_publication(
         newer_same_thread=newer_same_thread, execution_generation=execution_generation)
     if routing:
         effects = lead_routing.assignment_effect(result, task=task, room=room, status=effective_status) + effects
+    # A replay repeats what the log already holds: a profile renamed since changes the actor and what an answer names.
+    logged = {event.event_id: event for event in validated}
+    effects = [effect if (seen := logged.get(effect.event_id)) is None else replace(
+        effect, actor=seen.actor, payload=seen.payload if effect.kind == lead_routing.ASSIGNMENT_EVENT_KIND
+        else effect.payload) for effect in effects]
     terminal_kind = f"turn.{effective_status}"
     effects.append(EventPlan(
         event_id=terminal_event_id, kind=terminal_kind, actor={"kind": "gateway", "id": room.gateway_id},
