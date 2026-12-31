@@ -301,6 +301,11 @@ def test_prompt_masks_a_credential_field_by_its_name(probe, monkeypatch):
     ({"env": [{"Key": "DB_PASSWORD", "Value": "plain-1"}]}, {"env": [{"Key": "DB_PASSWORD", "Value": "***"}]}),
     ({"headers": [["Authorization", "Basic plain-1"], ("Accept", "a/b")]},
      {"headers": [["Authorization", "***"], ["Accept", "a/b"]]}),
+    # a form field's label or the element typed into, as a form words them
+    ({"fields": [{"label": "Email", "value": "ada"}, {"label": "New Password (required)", "value": "plain-1"}]},
+     {"fields": [{"label": "Email", "value": "ada"}, {"label": "New Password (required)", "value": "***"}]}),
+    ({"selector": "input[name=password]", "value": "plain-1"}, {"selector": "input[name=password]", "value": "***"}),
+    ({"element": "Password field", "ref": "e12", "text": "plain-1"}, {"element": "Password field", "ref": "e12", "text": "***"}),
     # a destination, an account or a variable's name beside or instead of the credential
     ({"credentials": {"host": "prod-db:5432", "account": "ops@prod", "plain-1": 1, "password": "plain-1"}},
      {"credentials": {"host": "prod-db:5432", "account": "ops@prod", "***": "***"}}),
@@ -317,6 +322,8 @@ def test_prompt_masks_a_credential_field_by_its_name(probe, monkeypatch):
     # neither a credential nor the name of one
     ({"max_tokens": "4096", "input_tokens": [1, 2], "stop_tokens": ["</s>"], "tokens": 500}, None),
     ({"headers": [{"name": "Content-Type", "value": "a/b"}], "steps": ["Rotate the token", "Deploy"]}, None),
+    ({"fields": [{"label": "Password policy", "value": "strict"}, {"label": "Show password", "value": True}]}, None),
+    ({"element": "Search box", "text": "running shoes", "steps": [{"key": "api_key", "text": "Rotate it"}]}, None),
 ], ids=lambda case: json.dumps(case)[:60])
 def test_prompt_masks_credentials_and_keeps_where_the_call_goes(probe, monkeypatch, args, shown):
     """``shown`` None: the prompt shows the arguments as they are."""

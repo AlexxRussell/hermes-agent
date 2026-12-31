@@ -53,6 +53,13 @@ _DISPLAY_ARGS_CHARS = 600
 _TARGETED = re.compile(r"(?P<tool>[^()=]+)\((?P<arg>[A-Za-z_]\w*)=(?P<value>.*)\)")
 # ``${NAME}``, alone or after a scheme word. Not ``$NAME`` or ``{name}``: a literal password can look like those.
 _VARIABLE_REFERENCE = re.compile(r"(?:(?:bearer|basic|token|bot) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}", re.IGNORECASE)
+# What names a ``value``: a record's name, a form field's label, the page element it is typed into. A ``text`` only the
+# latter does: beside a ``name`` or ``label`` it is prose, as in a message.
+_PAGE_ELEMENT = frozenset({"element", "selector"})
+_LABELS_BESIDE = {"value": _PAGE_ELEMENT | {"name", "key", "label", "field"}, "text": _PAGE_ELEMENT}
+# As a form words it: ``New Password (required)``, ``Password field``, ``input[name=password]``; not ``Password policy``.
+_PASSWORD_LABEL = re.compile(r"\bpass(?:word|phrase|code)[^\w(]*+(?:\(.*|(?:field|input|confirmation|(?:text ?)?box)\W*)?$",
+                             re.IGNORECASE | re.DOTALL)
 _ROUTING_FIELDS = frozenset({"host", "hostname", "port", "domain", "account"})
 # A name, ``account@host``, ``host:port`` or an IPv6 address; never ``user:password@host``.
 _ROUTING_VALUE = re.compile(r"[\w.+-]{1,253}(?:@[\w.-]{1,253}|:\d{1,5})?"
@@ -273,15 +280,16 @@ def _invocation_digest(tool_name: str, args: Any) -> str:
 def _mask_secret_fields(value: Any, depth: int = 0) -> Any:
     """A copy of ``value`` whose credentials read ``***``. A short or quoted header value (``Basic``,
     ``Digest``) has no shape the text rules know, so a name decides, at any nesting depth: the field's own, the
-    ``name`` / ``key`` beside a ``value``, or the first item of a ``[name, value]`` pair. Past the walk limit
-    the rest is replaced, not shown raw: a deep value must still produce a prompt."""
+    name or form label beside a ``value`` (``_LABELS_BESIDE``), or the first item of a ``[name, value]`` pair.
+    Past the walk limit the rest is replaced, not shown raw: a deep value must still produce a prompt."""
     if depth >= REDACT_WALK_MAX_DEPTH:
         return REDACT_WALK_DEPTH_MARKER
     if isinstance(value, dict):
-        labels = [held for key, held in value.items() if str(key).casefold() in ("name", "key")]
         shown = {}
         for key, held in value.items():
-            names = [key, *labels] if str(key).casefold() == "value" else [key]
+            beside = _LABELS_BESIDE.get(str(key).casefold(), ())
+            names = [key, *("password" if isinstance(label, str) and _PASSWORD_LABEL.search(label) else label
+                            for field, label in value.items() if str(field).casefold() in beside)]
             secret = next((name for name in names if _holds_secret(name, held)), None)
             shown[key] = _mask_secret_fields(held, depth + 1) if secret is None else _mask_secret(secret, held)
         return shown

@@ -172,6 +172,28 @@ class TestBuildToolPreview:
         finally:
             set_tool_preview_max_len(0)
 
+    @pytest.mark.parametrize(("args", "shown"), [
+        ({"args": ["login", "--password", "demoPass42", "web"]}, "args: [login, --password, ***, web]"),
+        ({"args": ["login", "--password", "demo Pass 42"]}, "args: [login, --password, ***]"),
+        ({"args": ["login", "--db-password", "hunter"]}, "args: [login, --db-password, ***]"),
+        ({"args": ["login", "--password", "-Xk93hunter"]}, "args: [login, --password, ***]"),
+        ({"args": ["storage", "--account-key", "demoPass42"]}, "args: [storage, --account-key, ***]"),
+        ({"args": ["psql", "--password", "-h", "db"]}, "args: [psql, --password, -h, db]"),
+        ({"args": ["run", "--max-tokens", "60", "-p", "8080:80"]}, "args: [run, --max-tokens, 60, -p, 8080:80]"),
+        ({"fields": [{"label": "New Password (required)", "value": "demoPass42"}]},
+         "fields: [(label: New Password (required), value: ***)]"),
+        ({"label": "Password confirmation", "value": "demoPass42"}, "label: Password confirmation, value: ***"),
+        ({"selector": "input[name=password]", "value": "demoPass42"}, "selector: input[name=password], value: ***"),
+        ({"fields": [{"field": "password_policy", "value": "strict"}]}, "fields: [(field: password_policy, value: strict)]"),
+        ({"element": "Password field", "target": "e12", "text": "demoPass42"}, "***"),  # the text alone is the row
+        ({"element": "Search box", "target": "e3", "text": "running shoes"}, "running shoes"),
+        ({"name": "Password", "text": "It was changed today"}, "It was changed today"),
+    ])
+    def test_signature_preview_masks_flag_values_and_form_fields(self, args, shown):
+        """The credential is named beside its value, not by the field that holds it: by the flag in front of it in an
+        argument list, or by the label of a form field."""
+        assert build_tool_preview("mcp__x__run", args, max_len=0) == shown
+
     def test_uncurated_tool_gets_signature_preview(self):
         """MCP/connector/plugin tools have no curated key: render ``key: value`` pairs (nested
         values inline, narration keys dropped) instead of nothing, so a progress row says

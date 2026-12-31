@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from utils import safe_json_loads
 from agent.i18n import t
-from agent.redact import redact_sensitive_text, sanitize_command_for_display
+from agent.redact import _CLI_SECRET_FLAG_NAMES, redact_sensitive_text, sanitize_command_for_display
 from tools.results import (
     shape_failure_error, file_mutation_result_landed, has_failure_marker, is_guardrail_refusal, is_user_decline)
 
@@ -371,11 +371,24 @@ _NARRATION_ARG_KEYS = frozenset({"description", "explanation", "reason", "though
 _SIGNATURE_PAIR_LEN = 80
 
 
+def _is_flag_secret(flag: Any, item: Any, argv: Any) -> bool:
+    """``item`` follows ``--password``, ``--db-token`` or ``login ... -p`` in an argument list and is not the next flag.
+    Without the list's quotes no text rule can tell where the credential ends."""
+    if not (isinstance(flag, str) and re.fullmatch(r"--?[\w-]+", flag)) or re.fullmatch(
+            r"-[A-Za-z]|--?[a-z]+(?:-[a-z]+)*(?:=.*)?", str(item)):
+        return False
+    from approval.tool_policy import _holds_secret  # health: allow PLC0415 -- keep the display import light
+    name = flag.lstrip("-")
+    return (re.fullmatch(_CLI_SECRET_FLAG_NAMES, name, re.IGNORECASE) is not None or _holds_secret(name, item)
+            or name == "p" and "login" in argv)
+
+
 def _format_arg_value(value: Any) -> str:
     if isinstance(value, str):  # masked while its lines are intact: some rules read a field per line
         return _oneline(redact_sensitive_text(value, force=True))
     if isinstance(value, (list, tuple)):
-        return "[" + ", ".join(_format_arg_value(v) for v in value) + "]"
+        return "[" + ", ".join("***" if _is_flag_secret(flag, v, value) else _format_arg_value(v)
+                               for flag, v in zip((None, *value), value)) + "]"
     if isinstance(value, dict):
         return "(" + ", ".join(f"{k}: {_format_arg_value(v)}" for k, v in value.items()) + ")"
     return str(value)
@@ -555,6 +568,9 @@ def _primary_arg_preview(tool_name: str, args: dict, max_len: int) -> str | None
     key = _PRIMARY_ARGS.get(tool_name) or next((k for k in _FALLBACK_PREVIEW_KEYS if k in args), None)
     if not key or key not in args:
         return None if _ships_with_hermes(tool_name) else _signature_preview(args, max_len)
+    if key == "text" and tool_name not in _PRIMARY_ARGS:  # typed into the element named beside it, maybe a password
+        from approval.tool_policy import _mask_secret_fields  # health: allow PLC0415 -- keep the display import light
+        args = _mask_secret_fields(args)
     value = args[key]
     preview = _oneline(str((value[0] if value else "") if isinstance(value, list) else value))
     return _tail_trunc(preview, max_len) if preview else None
