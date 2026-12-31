@@ -198,6 +198,22 @@ class TestBuildToolPreview:
         preview = build_tool_preview("mcp__x__save", {"body": "word " * 5000, "page": "Home"}, max_len=0)
         assert len(preview) < 120 and preview.endswith("page: Home")
 
+    @pytest.mark.parametrize(("tool", "args"), [
+        ("computer_use", {"action": "run_steps", "steps": [{"action": "type", "text": "demoPass42"}]}),
+        ("computer_use", {"action": "set_value", "element": 5, "value": "demoPass42"}),
+        ("patch", {"mode": "patch", "patch": "*** Begin Patch\n*** Update File: a.py\n+demoPass42\n"}),
+        ("kanban_show", {"task_id": "T-1"}),
+        ("tool_call", {"calls": [{"name": "computer_use", "arguments": {
+            "action": "run_steps", "steps": [{"action": "type", "text": "demoPass42"}]}}]}),
+    ], ids=["typed-steps", "set-value", "v4a-patch", "kanban", "bridged-batch"])
+    def test_a_built_in_tool_never_lists_its_raw_arguments(self, monkeypatch, tool, args):
+        """Built-in rows stay as they were: what the agent types into an app or writes to a file is not
+        printed because the call lacks the one argument its row names."""
+        for friendly in (True, False):
+            monkeypatch.setattr(display_module, "_friendly_tool_labels", friendly)
+            assert "demoPass42" not in str(display_module.get_tool_row_parts(tool, args))
+        assert build_tool_preview(tool, args, max_len=0) is None
+
 
 class TestPrepareToolPreview:
     def test_recovers_and_describes_truncated_url(self):

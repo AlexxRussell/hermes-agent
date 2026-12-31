@@ -540,10 +540,21 @@ def build_tool_preview(tool_name: str, args: dict, max_len: int | None = None) -
     return preview
 
 
+def _ships_with_hermes(tool_name: str) -> bool:
+    """A built-in or bridge tool. Its row names the argument chosen for it or none, never the raw rest: that can
+    hold the text ``computer_use`` types, or a whole patch."""
+    from tools.registry import registry  # health: allow PLC0415 -- keep the display import light
+    from tools.toolsets import BUILTIN_TOOL_NAMES  # health: allow PLC0415 -- as above
+
+    entry = registry.get_entry(tool_name)
+    return (tool_name in BUILTIN_TOOL_NAMES or tool_name in _BRIDGE_GENERATING_TOOLS
+            or entry is not None and registry.is_builtin(entry))
+
+
 def _primary_arg_preview(tool_name: str, args: dict, max_len: int) -> str | None:
     key = _PRIMARY_ARGS.get(tool_name) or next((k for k in _FALLBACK_PREVIEW_KEYS if k in args), None)
     if not key or key not in args:
-        return _signature_preview(args, max_len)
+        return None if _ships_with_hermes(tool_name) else _signature_preview(args, max_len)
     value = args[key]
     preview = _oneline(str((value[0] if value else "") if isinstance(value, list) else value))
     return _tail_trunc(preview, max_len) if preview else None
