@@ -561,7 +561,7 @@ class SQLiteHostedRoomPolicyRepository:
             # deferred task remains retryable. Its frozen prompt lives in the task.
             by_seq = {event["seq"]: event for event in (*events, *published)}
             by_seq[source_event_seq] = source
-            return [by_seq[seq] for seq in sorted(by_seq)]
+            return _with_historical_rosters(conn, room_id, [by_seq[seq] for seq in sorted(by_seq)])
         with translated():
             capacity = self._prepare(placement, max_active_events)
             return tuple(self._files._hosted_read(placement, _read))

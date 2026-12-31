@@ -972,7 +972,10 @@ def reconstruct_task_plan(
     # A peer seat's pinned capability digest moves when its bot's tools change (a re-seat over a saved
     # machine) while a turn minted under the old one is still in flight. Its machine and profile cannot
     # change, so the turn keeps the digest it was minted with.
-    repinned = member is not None and (member.target or {}).get("kind") == "peer"
+    # A local seat's digest moves when its profile is renamed. A seat id never passes to another agent, so the
+    # turn keeps its digest when the seat was already in the roster its message was written under.
+    repinned = member is not None and ((member.target or {}).get("kind") == "peer" or any(
+        seat.get("member_id") == member.member_id for seat in discussion.raw.get("_historical_members") or ()))
     if member is None or not repinned and _member_digest(member) != match.group("member"):
         raise DiscussionReconstructionError("task target member does not match turn_id")
     if not isinstance(prompt := payload.get("prompt"), str) or not prompt.strip():
