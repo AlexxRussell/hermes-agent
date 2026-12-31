@@ -394,10 +394,11 @@ def review_unstage(cwd: str, file_path: str | None) -> dict:
     # staged as a deletion. HEAD is not named, because a repository without commits has none.
     paths = [file_path] if file_path else []
     for source in _staged_rename_sources(cwd, lambda dest: dest == file_path) if file_path else []:
-        # The old name can be a folder now (``tool`` became ``tool/main``). Resetting it would also
-        # unstage the other files staged in that folder, so it stays as it is while there are any.
-        in_folder = _git_ok(cwd, ["ls-files", "--full-name", "-z", "--", f":(top,literal){source}"]).split("\0")
-        if all(entry in ("", file_path) for entry in in_folder):
+        # The old name can be a folder now (``tool`` became ``tool/main``), or its folder a file. Resetting it
+        # would also unstage the other files staged there, so it stays as it is while there are any.
+        folders = {parent.as_posix() for parent in Path(source).parents} - {"."}
+        there = _git_ok(cwd, ["ls-files", "--full-name", "-z", "--", *(f":(top,literal){p}" for p in (source, *folders))])
+        if not any(entry in folders or entry.startswith(f"{source}/") for entry in {*there.split("\0")} - {file_path}):
             paths.append(source)
     _git_ok(cwd, ["reset", "-q", *(["--", *(f":(top,literal){p}" for p in paths)] if paths else [])])
     return {"ok": True}

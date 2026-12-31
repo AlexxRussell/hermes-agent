@@ -1240,6 +1240,22 @@ test('unstaging a file moved into a folder of its old name keeps the other files
   assert.match(git('diff', '--cached', '--name-only'), /^tracked\.txt\/helper$/m)
 })
 
+test('unstaging a rename keeps a staged file that took the name of its old folder', async () => {
+  const dir = makeRepo()
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+
+  fs.mkdirSync(path.join(dir, 'tool'))
+  fs.writeFileSync(path.join(dir, 'tool', 'main'), 'one\ntwo\nthree\n')
+  git('add', '-A')
+  git('commit', '-qm', 'tool')
+  git('mv', 'tool/main', 'main.ts')
+  fs.rmdirSync(path.join(dir, 'tool'))
+  fs.writeFileSync(path.join(dir, 'tool'), 'a new script\n')
+  git('add', 'tool')
+  await reviewUnstage(dir, 'main.ts', 'git')
+  assert.equal(git('diff', '--cached', '--name-status'), 'A\ttool\nD\ttool/main\n')
+})
+
 test('commit finishes a merge with a conflict resolved in the editor next to a merged rename', async () => {
   const dir = makeRepo()
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' })

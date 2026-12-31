@@ -70,3 +70,19 @@ def test_unstage_covers_both_names_of_a_rename_and_a_repository_without_commits(
     _git(repo, "add", "old.txt/helper")
     web_git.review_unstage(str(repo), "old.txt/main")
     assert "old.txt/helper" in _git(repo, "diff", "--cached", "--name-only").split()
+
+
+def test_unstaging_a_rename_keeps_a_staged_file_that_took_the_name_of_its_old_folder(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "Test")
+    (tmp_path / "tool").mkdir()
+    (tmp_path / "tool" / "main").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "init")
+    _git(tmp_path, "mv", "tool/main", "main.py")
+    (tmp_path / "tool").rmdir()
+    (tmp_path / "tool").write_text("a new script\n", encoding="utf-8")
+    _git(tmp_path, "add", "tool")
+    web_git.review_unstage(str(tmp_path), "main.py")
+    assert _git(tmp_path, "diff", "--cached", "--name-status").splitlines() == ["A\ttool", "D\ttool/main"]

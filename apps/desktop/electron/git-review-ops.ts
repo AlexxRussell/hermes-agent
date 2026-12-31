@@ -595,11 +595,14 @@ async function reviewUnstage(repoPath, filePath, gitBin) {
   const paths = filePath ? [filePath] : []
 
   for (const source of filePath ? await stagedRenameSources(git, dest => dest === filePath) : []) {
-    // The old name can be a folder now (`tool` became `tool/main`). Resetting it would also unstage
-    // the other files staged in that folder, so it stays as it is while there are any.
-    const inFolder = (await git.raw(['ls-files', '--full-name', '-z', '--', topLiteralPathspec(source)])).split('\0')
+    // The old name can be a folder now (`tool` became `tool/main`), or its folder a file. Resetting it
+    // would also unstage the other files staged there, so it stays as it is while there are any.
+    const folders = source.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))
+    const names = [source, ...folders].map(topLiteralPathspec)
+    const there = await git.raw(['ls-files', '--full-name', '-z', '--', ...names])
+    const isTaken = entry => entry !== filePath && (folders.includes(entry) || entry.startsWith(`${source}/`))
 
-    if (inFolder.every(entry => !entry || entry === filePath)) {
+    if (!there.split('\0').some(isTaken)) {
       paths.push(source)
     }
   }
